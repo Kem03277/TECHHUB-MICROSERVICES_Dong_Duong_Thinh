@@ -23,6 +23,22 @@ public class User {
 
     @Column(length = 30)
     private String phone;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String passwordHash;
+    @Column(columnDefinition="boolean default false", nullable=false)
+    private boolean locked;
+    @Column(columnDefinition="boolean default false", nullable=false)
+    private boolean admin;
+    @Column(columnDefinition="bigint default 0", nullable=false)
+    private long tokenVersion;
+
+    public String passwordHash() { return passwordHash; }
+    public boolean isLocked() { return locked; }
+    public boolean isAdmin() { return admin; }
+    public long version() { return tokenVersion; }
+    public void revoke() { tokenVersion++; }
+    public void lock(boolean value) { locked=value; revoke(); }
+    public void changePassword(String hash) { passwordHash=hash; revoke(); }
 
     public User() {
     }
