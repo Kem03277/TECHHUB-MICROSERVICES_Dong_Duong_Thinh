@@ -1,0 +1,305 @@
+{
+  "info": {
+    "name": "TechHub User API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "01 Gửi OTP đăng ký",
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/otp",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{email}}\",\n  \"purpose\": \"SIGNUP\"\n}"
+        }
+      }
+    },
+    {
+      "name": "02 Đăng ký",
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/signup",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\",\n  \"otp\": \"{{otp}}\",\n  \"fullName\": \"Thịnh\",\n  \"phone\": \"0901234567\"\n}"
+        }
+      }
+    },
+    {
+      "name": "03 Đăng nhập (tự lưu JWT)",
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/signin",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code === 200) {",
+              " const data=pm.response.json();",
+              " const admin=data.user.role===\"ADMIN\";",
+              " pm.collectionVariables.set(admin?\"adminToken\":\"token\",data.accessToken);",
+              " if(!admin) pm.collectionVariables.set(\"id\",data.user.id);",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 Xem hồ sơ",
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/profile",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ]
+      }
+    },
+    {
+      "name": "05 Sửa hồ sơ",
+      "request": {
+        "method": "PUT",
+        "url": "{{base}}/profile",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fullName\": \"Từ Gia Thịnh\",\n  \"phone\": \"0901234567\"\n}"
+        }
+      }
+    },
+    {
+      "name": "06 Xem theo ID",
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/{{id}}",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ]
+      }
+    },
+    {
+      "name": "07 Admin danh sách",
+      "request": {
+        "method": "GET",
+        "url": "{{base}}?page=0&size=10",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminToken}}"
+          }
+        ]
+      }
+    },
+    {
+      "name": "08 Admin tìm kiếm",
+      "request": {
+        "method": "GET",
+        "url": "{{base}}?q=Thinh&page=0&size=10",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminToken}}"
+          }
+        ]
+      }
+    },
+    {
+      "name": "09 Admin chi tiết",
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/{{id}}",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminToken}}"
+          }
+        ]
+      }
+    },
+    {
+      "name": "10 Khóa",
+      "request": {
+        "method": "PATCH",
+        "url": "{{base}}/{{id}}/lock",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"locked\": true\n}"
+        }
+      }
+    },
+    {
+      "name": "11 Mở khóa",
+      "request": {
+        "method": "PATCH",
+        "url": "{{base}}/{{id}}/lock",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"locked\": false\n}"
+        }
+      }
+    },
+    {
+      "name": "12 Đăng xuất",
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/logout",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ]
+      }
+    },
+    {
+      "name": "13 Đổi mật khẩu",
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/change-password",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"currentPassword\": \"{{password}}\",\n  \"newPassword\": \"{{newPassword}}\"\n}"
+        }
+      }
+    },
+    {
+      "name": "14 Gửi OTP khôi phục",
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/otp",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{email}}\",\n  \"purpose\": \"RESET\"\n}"
+        }
+      }
+    },
+    {
+      "name": "15 Đặt lại mật khẩu",
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/reset-password",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{email}}\",\n  \"otp\": \"{{otp}}\",\n  \"newPassword\": \"{{newPassword}}\"\n}"
+        }
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "base",
+      "value": "http://localhost:8083/api/users"
+    },
+    {
+      "key": "email",
+      "value": ""
+    },
+    {
+      "key": "password",
+      "value": ""
+    },
+    {
+      "key": "newPassword",
+      "value": ""
+    },
+    {
+      "key": "otp",
+      "value": ""
+    },
+    {
+      "key": "token",
+      "value": ""
+    },
+    {
+      "key": "adminToken",
+      "value": ""
+    },
+    {
+      "key": "id",
+      "value": ""
+    }
+  ]
+}
