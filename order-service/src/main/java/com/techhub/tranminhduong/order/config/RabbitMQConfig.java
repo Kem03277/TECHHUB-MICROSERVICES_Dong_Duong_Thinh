@@ -23,6 +23,15 @@ public class RabbitMQConfig {
     @Value("${app.rabbitmq.routing-key}")
     private String routingKey;
 
+    @Value("${app.rabbitmq.stock-result-queue}")
+    private String stockResultQueueName;
+
+    @Value("${app.rabbitmq.stock-reserved-routing-key}")
+    private String stockReservedRoutingKey;
+
+    @Value("${app.rabbitmq.stock-rejected-routing-key}")
+    private String stockRejectedRoutingKey;
+
     @Bean
     public DirectExchange orderExchange() {
         return new DirectExchange(exchangeName, true, false);
@@ -39,6 +48,25 @@ public class RabbitMQConfig {
         return BindingBuilder.bind(orderNotificationQueue)
                 .to(orderExchange)
                 .with(routingKey);
+    }
+
+    @Bean
+    public Queue stockResultQueue() {
+        return QueueBuilder.durable(stockResultQueueName).build();
+    }
+
+    @Bean
+    public Binding stockReservedBinding(Queue stockResultQueue, DirectExchange orderExchange) {
+        return BindingBuilder.bind(stockResultQueue)
+                .to(orderExchange)
+                .with(stockReservedRoutingKey);
+    }
+
+    @Bean
+    public Binding stockRejectedBinding(Queue stockResultQueue, DirectExchange orderExchange) {
+        return BindingBuilder.bind(stockResultQueue)
+                .to(orderExchange)
+                .with(stockRejectedRoutingKey);
     }
 
     @Bean

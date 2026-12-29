@@ -9,10 +9,12 @@ import com.techhub.tranminhduong.order.dto.UserResponse;
 import com.techhub.tranminhduong.order.entity.Order;
 import com.techhub.tranminhduong.order.entity.OrderDetail;
 import com.techhub.tranminhduong.order.event.OrderCreatedEvent;
+import com.techhub.tranminhduong.order.event.OrderItemEvent;
 import com.techhub.tranminhduong.order.messaging.OrderEventProducer;
 import com.techhub.tranminhduong.order.repository.OrderRepository;
 import feign.FeignException;
-import feign.RetryableException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,12 +22,12 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 
 @Service
 public class OrderService {
+
+    private static final Logger log = LoggerFactory.getLogger(OrderService.class);
 
     private final OrderRepository orderRepository;
     private final ProductClient productClient;
@@ -43,138 +45,122 @@ public class OrderService {
         this.orderEventProducer = orderEventProducer;
     }
 
-    @Transactional
+    // 1. Tạo đơn hàng: lưu bản sao thông tin (snapshot), đặt trạng thái PENDING, rồi gửi event RabbitMQ
     public Order createOrder(CreateOrderRequest request) {
-        Map<Long, Integer> requestedQuantities = validateAndAggregateItems(request);
-
-        UserResponse user = getUser(request.userId());
-
-        List<ValidatedItem> validatedItems = new ArrayList<>();
-        for (Map.Entry<Long, Integer> entry : requestedQuantities.entrySet()) {
-            Long productId = entry.getKey();
-            int totalQuantity = entry.getValue();
-
-            ProductResponse product = getProduct(productId);
-            if (product.stock() == null || product.stock() < totalQuantity) {
-                throw new ResponseStatusException(
-                        HttpStatus.BAD_REQUEST,
-                        "Sản phẩm '" + product.name() + "' không đủ hàng. Tồn kho: "
-                                + product.stock() + ", yêu cầu: " + totalQuantity);
-            }
-
-            validatedItems.add(new ValidatedItem(product, totalQuantity));
+        if (request == null || request.userId() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "userId không được để trống");
+        }
+        if (request.items() == null || request.items().isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Đơn hàng phải có ít nhất 1 sản phẩm");
         }
 
+        // Gọi User Service lấy thông tin khách hàng
+        UserResponse user = getUser(request.userId());
+
         Order order = new Order();
+        order.setUserId(user.id());
         order.setCustomerName(user.fullName());
         order.setCustomerEmail(user.email());
+        order.setStatus("PENDING");
 
         BigDecimal totalAmount = BigDecimal.ZERO;
-        for (ValidatedItem validatedItem : validatedItems) {
-            ProductResponse product = validatedItem.product();
-            int quantity = validatedItem.quantity();
-            BigDecimal subtotal = product.price().multiply(BigDecimal.valueOf(quantity));
+        List<OrderItemEvent> itemEvents = new ArrayList<>();
+
+        for (OrderItemRequest item : request.items()) {
+            if (item == null || item.productId() == null || item.quantity() == null || item.quantity() <= 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Sản phẩm hoặc số lượng không hợp lệ");
+            }
+
+            // Gọi Product Service lấy tên và giá tại thời điểm đặt hàng (snapshot)
+            ProductResponse product = getProduct(item.productId());
+            BigDecimal subtotal = product.price().multiply(BigDecimal.valueOf(item.quantity()));
 
             OrderDetail detail = new OrderDetail();
             detail.setProductId(product.id());
             detail.setProductName(product.name());
-            detail.setQuantity(quantity);
+            detail.setQuantity(item.quantity());
             detail.setUnitPrice(product.price());
             detail.setSubtotal(subtotal);
             order.addOrderDetail(detail);
 
             totalAmount = totalAmount.add(subtotal);
+            itemEvents.add(new OrderItemEvent(product.id(), item.quantity()));
         }
+
         order.setTotalAmount(totalAmount);
 
-        for (ValidatedItem validatedItem : validatedItems) {
-            decreaseStock(validatedItem.product().id(), validatedItem.quantity());
-        }
-
+        // Lưu vào techhub_order (commit ngay trước khi gửi event)
         Order savedOrder = orderRepository.save(order);
 
-        orderEventProducer.sendOrderCreatedEvent(new OrderCreatedEvent(
+        // Gửi sự kiện order.created lên RabbitMQ để Product Service trừ kho bất đồng bộ
+        OrderCreatedEvent event = new OrderCreatedEvent(
                 savedOrder.getId(),
                 savedOrder.getCustomerName(),
                 savedOrder.getCustomerEmail(),
                 savedOrder.getTotalAmount(),
-                savedOrder.getCreatedAt()
-        ));
+                savedOrder.getCreatedAt(),
+                itemEvents
+        );
+        orderEventProducer.sendOrderCreatedEvent(event);
 
         return savedOrder;
     }
 
-    private Map<Long, Integer> validateAndAggregateItems(CreateOrderRequest request) {
-        if (request == null || request.userId() == null) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST, "userId không được để trống");
-        }
-        if (request.items() == null || request.items().isEmpty()) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST, "Đơn hàng phải có ít nhất một sản phẩm");
+    // 2. Xem danh sách đơn hàng (đọc trực tiếp từ DB riêng của Order Service)
+    public List<Order> getAllOrders() {
+        return orderRepository.findAll();
+    }
+
+    // 3. Xem chi tiết đơn hàng (không cần gọi sang Product Service / User Service)
+    public Order getOrderById(Long id) {
+        return orderRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Không tìm thấy đơn hàng id=" + id));
+    }
+
+    // 4. Cập nhật trạng thái đơn hàng khi nhận kết quả trừ kho từ Product Service
+    @Transactional
+    public void applyStockResult(Long orderId, boolean reserved, String reason) {
+        Order order = orderRepository.findById(orderId).orElse(null);
+        if (order == null) {
+            log.warn("Không tìm thấy đơn hàng id={}", orderId);
+            return;
         }
 
-        Map<Long, Integer> aggregated = new LinkedHashMap<>();
-        for (OrderItemRequest item : request.items()) {
-            if (item == null || item.productId() == null) {
-                throw new ResponseStatusException(
-                        HttpStatus.BAD_REQUEST, "productId không được để trống");
-            }
-            if (item.quantity() == null || item.quantity() <= 0) {
-                throw new ResponseStatusException(
-                        HttpStatus.BAD_REQUEST, "Số lượng phải lớn hơn 0");
-            }
-            aggregated.merge(item.productId(), item.quantity(), Integer::sum);
+        // Nếu đơn đã xử lý rồi thì bỏ qua (tránh xử lý lặp)
+        if ("CONFIRMED".equals(order.getStatus()) || "CANCELLED".equals(order.getStatus())) {
+            return;
         }
-        return aggregated;
+
+        if (reserved) {
+            order.setStatus("CONFIRMED");
+            order.setCancelReason(null);
+        } else {
+            order.setStatus("CANCELLED");
+            order.setCancelReason(reason);
+        }
+
+        orderRepository.save(order);
+        log.info("Đơn hàng id={} đã cập nhật sang {}", orderId, order.getStatus());
     }
 
     private UserResponse getUser(Long userId) {
         try {
             return userClient.getUserById(userId);
-        } catch (FeignException.NotFound exception) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST, "Không tìm thấy người dùng id=" + userId);
-        } catch (RetryableException exception) {
-            throw new ResponseStatusException(
-                    HttpStatus.SERVICE_UNAVAILABLE, "User Service không phản hồi hoặc quá thời gian chờ");
-        } catch (FeignException exception) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_GATEWAY, "Lỗi khi gọi User Service");
+        } catch (FeignException.NotFound e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Không tìm thấy user id=" + userId);
+        } catch (FeignException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Lỗi khi gọi User Service");
         }
     }
 
     private ProductResponse getProduct(Long productId) {
         try {
             return productClient.getProductById(productId);
-        } catch (FeignException.NotFound exception) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST, "Không tìm thấy sản phẩm id=" + productId);
-        } catch (RetryableException exception) {
-            throw new ResponseStatusException(
-                    HttpStatus.SERVICE_UNAVAILABLE, "Product Service không phản hồi hoặc quá thời gian chờ");
-        } catch (FeignException exception) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_GATEWAY, "Lỗi khi gọi Product Service");
+        } catch (FeignException.NotFound e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Không tìm thấy sản phẩm id=" + productId);
+        } catch (FeignException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Lỗi khi gọi Product Service");
         }
-    }
-
-    private void decreaseStock(Long productId, int quantity) {
-        try {
-            productClient.decreaseStock(productId, quantity);
-        } catch (FeignException.NotFound | FeignException.BadRequest exception) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Không thể cập nhật tồn kho cho sản phẩm id=" + productId);
-        } catch (RetryableException exception) {
-            throw new ResponseStatusException(
-                    HttpStatus.SERVICE_UNAVAILABLE, "Product Service không phản hồi hoặc quá thời gian chờ");
-        } catch (FeignException exception) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_GATEWAY, "Lỗi khi cập nhật tồn kho tại Product Service");
-        }
-    }
-
-    private record ValidatedItem(ProductResponse product, int quantity) {
     }
 }

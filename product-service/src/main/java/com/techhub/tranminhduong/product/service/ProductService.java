@@ -7,6 +7,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 @Service
@@ -46,6 +47,18 @@ public class ProductService {
         }
 
         product.setStock(product.getStock() - quantity);
+        return productRepository.save(product);
+    }
+
+    @Transactional
+    public Product updatePrice(Long id, BigDecimal newPrice) {
+        if (newPrice == null || newPrice.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Giá sản phẩm phải lớn hơn 0");
+        }
+        Product product = productRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Không tìm thấy sản phẩm id=" + id));
+        product.setPrice(newPrice);
         return productRepository.save(product);
     }
 }

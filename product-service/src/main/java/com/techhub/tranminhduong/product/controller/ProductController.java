@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.math.BigDecimal;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.util.List;
@@ -52,5 +53,11 @@ public class ProductController {
     public Product decreaseStock(@PathVariable Long id, @RequestParam int quantity) {
         log.info("[instanceId={}] Handled PUT /api/products/{}/stock/decrease?quantity={}", instanceId, id, quantity);
         return productService.decreaseStock(id, quantity);
+    }
+
+    @PutMapping("/{id}/price")
+    public Product updatePrice(@PathVariable Long id, @RequestParam BigDecimal price) {
+        log.info("[instanceId={}] Handled PUT /api/products/{}/price?price={}", instanceId, id, price);
+        return productService.updatePrice(id, price);
     }
 }
